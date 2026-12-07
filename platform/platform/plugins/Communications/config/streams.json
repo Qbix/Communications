@@ -1,0 +1,16 @@
+{
+	"Communications/list": {
+		"type": "Communications/list",
+		"title": "Mailing List",
+		"readLevel": 0,
+		"writeLevel": 0,
+		"adminLevel": 0
+	},
+	"Communications/template": {
+		"type": "Communications/template",
+		"title": "Message Template",
+		"readLevel": 0,
+		"writeLevel": 0,
+		"adminLevel": 0
+	}
+}

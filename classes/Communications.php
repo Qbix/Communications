@@ -1,0 +1,496 @@
+<?php
+/**
+ * @module Communications
+ */
+
+/**
+ * Communications plugin — bulk sends, templates, open/click tracking,
+ * delivery log, digest batching, drip sequences, unsubscribe handling,
+ * A/B testing, and template performance ranking.
+ *
+ * Sits above Users::deliver() (transactional single-recipient) and below
+ * Streams (room subscriptions). Relies on Metrics for attribution.
+ *
+ * @class Communications
+ */
+class Communications
+{
+	/**
+	 * Fan-out a message to all members of a mailing list stream (Communications/list).
+	 * Creates a Metrics_Tracker per send, attaches medium/channel traits, then
+	 * calls Users::deliver() per recipient with a tracked pixel URL embedded.
+	 *
+	 * If an A/B test ID is provided in options, each recipient is deterministically
+	 * assigned to a variant and receives that variant's template instead.
+	 *
+	 * @method broadcast
+	 * @static
+	 * @param {string} $publisherId Publisher of the Communications/list stream
+	 * @param {string} $streamName  Name of the Communications/list stream
+	 * @param {string} $templateId  Name of the Communications/template stream to render
+	 * @param {array}  $fields      Extra merge fields passed to Q_View
+	 * @param {array}  [$options]
+	 *   @param {string} [$options.channel='email'] 'email' or 'mobile'
+	 *   @param {bool}   [$options.digest=false] Queue in digest instead of sending now
+	 *   @param {string} [$options.abtestId] A/B test ID — overrides templateId per recipient
+	 * @return {array} ['sent'=>int, 'queued'=>int, 'skipped'=>int]
+	 */
+	static function broadcast(
+		$publisherId, $streamName, $templateId, $fields = array(), $options = array()
+	) {
+		$channel  = Q::ifset($options, 'channel', 'email');
+		$useDigest = Q::ifset($options, 'digest', false);
+		$abtestId = Q::ifset($options, 'abtestId', null);
+
+		// Load the list stream
+		$list = Streams::fetchOne($publisherId, $publisherId, $streamName, true);
+		if (!$list || $list->type !== 'Communications/list') {
+			throw new Q_Exception_BadValue(array(
+				'internal' => 'streamName',
+				'problem'  => 'must be a Communications/list stream'
+			));
+		}
+
+		// Load the default template (used when no A/B test, or as fallback)
+		$tpl = Streams::fetchOne($publisherId, $publisherId, $templateId);
+		if (!$tpl || $tpl->type !== 'Communications/template') {
+			throw new Q_Exception_BadValue(array(
+				'internal' => 'templateId',
+				'problem'  => 'must be a Communications/template stream'
+			));
+		}
+
+		// Fetch subscribers (Streams participants with level >= 10)
+		$participants = Streams_Participant::select()
+			->where(array(
+				'publisherId' => $publisherId,
+				'streamName'  => $streamName,
+				'state'       => 'participating'
+			))
+			->fetchDbRows();
+
+		if (empty($participants)) {
+			return array('sent' => 0, 'queued' => 0, 'skipped' => 0);
+		}
+
+		// Create a Metrics tracker for this broadcast
+		$slug = Q_Utils::normalize($tpl->title) . '-' . time();
+		$tracker = new Metrics_Tracker();
+		$tracker->id          = $publisherId . '/' . $slug;
+		$tracker->publisherId = $publisherId;
+		$tracker->sentCount   = count($participants);
+		$tracker->save(true); // upsert
+
+		// Attach channel trait
+		$trait = new Metrics_Trait();
+		$trait->id      = 'medium_' . $channel;
+		$trait->name    = 'medium';
+		$trait->content = $channel;
+		$trait->save(true);
+
+		$tt = new Metrics_TrackerTrait();
+		$tt->trackerId = $tracker->id;
+		$tt->traitId   = $trait->id;
+		$tt->save(true);
+
+		$sent = $queued = $skipped = 0;
+
+		foreach ($participants as $participant) {
+			$userId = $participant->userId;
+
+			// Check unsubscribe opt-out via Users_Contact label
+			if (self::isUnsubscribed($userId, $channel)) {
+				$skipped++;
+				continue;
+			}
+
+			// ── A/B test variant selection ─────────────────────────
+			$effectiveTemplate = $tpl;
+			$variantIndex = null;
+			if ($abtestId) {
+				try {
+					$assignment = Communications_ABTest::assign($abtestId, $userId);
+					$variantIndex = $assignment['variantIndex'];
+					$variantTpl = Streams::fetchOne(
+						$publisherId, $publisherId, $assignment['templateId']
+					);
+					if ($variantTpl) {
+						$effectiveTemplate = $variantTpl;
+					}
+				} catch (Exception $e) {
+					Q::log("A/B test assignment failed: " . $e->getMessage(), 'warn');
+					// Fall back to default template
+				}
+			}
+
+			if ($useDigest) {
+				Communications_Digest::enqueue($userId, $effectiveTemplate->name, $fields, $tracker->id);
+				$queued++;
+				continue;
+			}
+
+			// Build tracked pixel + click URLs
+			$messageId  = self::generateMessageId($tracker->id, $userId);
+			$mergeFields = array_merge($fields, array(
+				'messageId'   => $messageId,
+				'trackerId'   => $tracker->id,
+				'unsubscribeUrl' => self::unsubscribeUrl($userId, $channel)
+			));
+
+			// Store A/B test info in the message ID metadata for event attribution
+			if ($abtestId && $variantIndex !== null) {
+				$mergeFields['_abtestId'] = $abtestId;
+				$mergeFields['_variantIndex'] = $variantIndex;
+			}
+
+			if ($channel === 'email') {
+				$subject   = Q_View::renderTemplate($effectiveTemplate->content, $mergeFields);
+				$htmlBody  = Q_View::render(
+					"Communications/email/{$effectiveTemplate->getAttribute('templateName', 'default')}.php",
+					$mergeFields
+				);
+				$textArray = array(
+					'subject' => $subject,
+					'body'    => $htmlBody
+				);
+			} else {
+				$textArray = array(
+					'body' => Q_View::renderTemplate($effectiveTemplate->content, $mergeFields)
+				);
+			}
+
+			// Transactional dispatch via Users
+			Users::deliver($userId, 'Communications', 'broadcast', $mergeFields, $textArray);
+
+			// Log delivery as a stream message on the list stream
+			$list->post($publisherId, array(
+				'type'    => 'Communications/sent',
+				'content' => Q::json_encode(array(
+					'userId'    => $userId,
+					'messageId' => $messageId,
+					'channel'   => $channel,
+					'abtestId'  => $abtestId,
+					'variantIndex' => $variantIndex
+				))
+			), true);
+
+			$sent++;
+		}
+
+		return array('sent' => $sent, 'queued' => $queued, 'skipped' => $skipped);
+	}
+
+	/**
+	 * Record an open event for a tracked message.
+	 *
+	 * @method recordOpen
+	 * @static
+	 * @param {string} $messageId Opaque message ID from generateMessageId()
+	 * @param {string|null} $abtestId A/B test ID if this message was part of a test
+	 * @param {int|null} $variantIndex Variant index within the test
+	 */
+	static function recordOpen($messageId, $abtestId = null, $variantIndex = null)
+	{
+		list($trackerId, $userId) = self::parseMessageId($messageId);
+		if (!$trackerId) {
+			return;
+		}
+		// Register hit so Metrics knows about it
+		Metrics_Hit::register('Communications/open', $trackerId);
+
+		// Post stream message for the delivery log
+		self::postDeliveryEvent($trackerId, $userId, 'open');
+
+		// Update A/B test variant stats
+		if ($abtestId && $variantIndex !== null) {
+			try {
+				Communications_ABTest::recordEvent($abtestId, $variantIndex, 'open');
+			} catch (Exception $e) {
+				Q::log("A/B test open recording failed: " . $e->getMessage(), 'warn');
+			}
+		}
+
+		// Update denormalized summary
+		self::_updateSendSummary($trackerId, 'openCount');
+	}
+
+	/**
+	 * Record a click event for a tracked link.
+	 *
+	 * @method recordClick
+	 * @static
+	 * @param {string} $messageId
+	 * @param {string} $url Destination URL
+	 * @param {string|null} $abtestId
+	 * @param {int|null} $variantIndex
+	 */
+	static function recordClick($messageId, $url, $abtestId = null, $variantIndex = null)
+	{
+		list($trackerId, $userId) = self::parseMessageId($messageId);
+		if (!$trackerId) {
+			return;
+		}
+		// Register via registerUrl so Metrics creates/reuses a proper Action row
+		// keyed on the destination URL path — lets Metrics aggregate which links
+		// got clicked across multiple campaigns.
+		Metrics_Hit::registerUrl($url, $trackerId);
+		self::postDeliveryEvent($trackerId, $userId, 'click', array('url' => $url));
+
+		// Update A/B test variant stats
+		if ($abtestId && $variantIndex !== null) {
+			try {
+				Communications_ABTest::recordEvent($abtestId, $variantIndex, 'click');
+			} catch (Exception $e) {
+				Q::log("A/B test click recording failed: " . $e->getMessage(), 'warn');
+			}
+		}
+
+		// Update denormalized summary
+		self::_updateSendSummary($trackerId, 'clickCount');
+	}
+
+	/**
+	 * Record a bounce or status event posted from the Users plugin's webhook handlers.
+	 *
+	 * @method recordDeliveryEvent
+	 * @static
+	 * @param {string} $messageId
+	 * @param {string} $eventType  'bounce', 'delivered', 'complaint', 'failed'
+	 * @param {array}  $data
+	 */
+	static function recordDeliveryEvent($messageId, $eventType, $data = array())
+	{
+		list($trackerId, $userId) = self::parseMessageId($messageId);
+		if (!$trackerId) {
+			return;
+		}
+		self::postDeliveryEvent($trackerId, $userId, $eventType, $data);
+
+		// Auto-unsubscribe on hard bounce or spam complaint
+		if (in_array($eventType, array('bounce', 'complaint'))) {
+			// Determine which channel this came from based on data
+			$channel = !empty($data['to']) && strpos($data['to'], '@') === false
+				? 'mobile'
+				: 'email';
+			self::unsubscribe($userId, $channel, 'auto:' . $eventType);
+
+			// Update denormalized summary
+			if ($eventType === 'bounce') {
+				self::_updateSendSummary($trackerId, 'bounceCount');
+			}
+		}
+	}
+
+	/**
+	 * Check whether a user has unsubscribed from a channel.
+	 *
+	 * @method isUnsubscribed
+	 * @static
+	 * @param {string} $userId
+	 * @param {string} $channel 'email' or 'mobile'
+	 * @return {bool}
+	 */
+	static function isUnsubscribed($userId, $channel)
+	{
+		$label = 'Communications/unsubscribed/' . $channel;
+		$contact = new Users_Contact();
+		$contact->userId  = 'Communications';
+		$contact->forUserId = $userId;
+		$contact->label   = $label;
+		return (bool) $contact->retrieve();
+	}
+
+	/**
+	 * Unsubscribe a user from a channel.
+	 *
+	 * @method unsubscribe
+	 * @static
+	 * @param {string} $userId
+	 * @param {string} $channel 'email' or 'mobile'
+	 * @param {string} [$reason] Reason for logging
+	 */
+	static function unsubscribe($userId, $channel, $reason = 'user')
+	{
+		$label = 'Communications/unsubscribed/' . $channel;
+		$contact = new Users_Contact();
+		$contact->userId    = 'Communications';
+		$contact->forUserId = $userId;
+		$contact->label     = $label;
+		$contact->nickname  = $reason;
+		$contact->save(true);
+
+		// Update denormalized summary (find any recent tracker for this user)
+		// This is best-effort; the authority is the Users_Contact row
+		self::_logUnsubscribe($userId, $channel, $reason);
+	}
+
+	/**
+	 * Re-subscribe a user to a channel (removes unsubscribe contact).
+	 *
+	 * @method resubscribe
+	 * @static
+	 * @param {string} $userId
+	 * @param {string} $channel
+	 */
+	static function resubscribe($userId, $channel)
+	{
+		$label = 'Communications/unsubscribed/' . $channel;
+		$contact = new Users_Contact();
+		$contact->userId    = 'Communications';
+		$contact->forUserId = $userId;
+		$contact->label     = $label;
+		$contact->remove();
+	}
+
+	/**
+	 * Generate a signed, opaque message ID embedding tracker and user info.
+	 *
+	 * @method generateMessageId
+	 * @static
+	 * @param {string} $trackerId
+	 * @param {string} $userId
+	 * @return {string}
+	 */
+	static function generateMessageId($trackerId, $userId)
+	{
+		$payload = base64_encode(Q::json_encode(array(
+			't' => $trackerId,
+			'u' => $userId,
+			'ts' => time()
+		)));
+		$sig  = substr(hash_hmac('sha256', $payload, Q_Config::get('Q', 'internal', 'secret', '')), 0, 16);
+		return $payload . '.' . $sig;
+	}
+
+	/**
+	 * Parse a message ID generated by generateMessageId().
+	 *
+	 * @method parseMessageId
+	 * @static
+	 * @param {string} $messageId
+	 * @return {array} [$trackerId, $userId] or [null, null] on invalid
+	 */
+	static function parseMessageId($messageId)
+	{
+		$parts = explode('.', $messageId, 2);
+		if (count($parts) !== 2) {
+			return array(null, null);
+		}
+		list($payload, $sig) = $parts;
+		$expected = substr(hash_hmac('sha256', $payload, Q_Config::get('Q', 'internal', 'secret', '')), 0, 16);
+		if (!hash_equals($expected, $sig)) {
+			return array(null, null);
+		}
+		$data = Q::json_decode(base64_decode($payload), true);
+		return array($data['t'], $data['u']);
+	}
+
+	/**
+	 * Build a one-click unsubscribe URL for a user/channel.
+	 *
+	 * @method unsubscribeUrl
+	 * @static
+	 * @param {string} $userId
+	 * @param {string} $channel
+	 * @return {string}
+	 */
+	static function unsubscribeUrl($userId, $channel)
+	{
+		$expiry  = time() + Q_Config::get('Communications', 'unsubscribe', 'tokenExpiry', 2592000);
+		$payload = base64_encode(Q::json_encode(array(
+			'u' => $userId,
+			'c' => $channel,
+			'exp' => $expiry
+		)));
+		$sig   = substr(hash_hmac('sha256', $payload, Q_Config::get('Q', 'internal', 'secret', '')), 0, 16);
+		$token = $payload . '.' . $sig;
+		return Q_Uri::url('Communications/unsubscribe/' . urlencode($token));
+	}
+
+	/**
+	 * Post a delivery event to the Communications/list stream for the tracker.
+	 *
+	 * @method postDeliveryEvent
+	 * @static
+	 * @param {string} $trackerId
+	 * @param {string} $userId
+	 * @param {string} $eventType
+	 * @param {array}  [$data]
+	 */
+	static function postDeliveryEvent($trackerId, $userId, $eventType, $data = array())
+	{
+		// Derive stream from trackerId: "publisherId/slug"
+		$slash = strpos($trackerId, '/');
+		if ($slash === false) {
+			return;
+		}
+		$publisherId = substr($trackerId, 0, $slash);
+
+		// Post to a per-campaign delivery log stream
+		$streamName = 'Communications/log/' . $trackerId;
+		try {
+			$stream = Streams::fetchOne($publisherId, $publisherId, $streamName);
+			if (!$stream) {
+				$stream = Streams::create($publisherId, $publisherId, 'Communications/log', array(
+					'name' => $streamName
+				));
+			}
+			$stream->post($publisherId, array(
+				'type'    => 'Communications/' . $eventType,
+				'content' => Q::json_encode(array_merge($data, array(
+					'userId'    => $userId,
+					'trackerId' => $trackerId,
+					'time'      => time()
+				)))
+			), true);
+		} catch (Exception $e) {
+			Q::log($e, 'Communications');
+		}
+	}
+
+	// ── Private helpers ──────────────────────────────────────────
+
+	/**
+	 * Increment a counter on the denormalized communications_send summary.
+	 */
+	private static function _updateSendSummary($trackerId, $column)
+	{
+		try {
+			$db = Db::connect('Communications');
+			$prefix = $db->prefix();
+			$db->rawQuery(
+				"UPDATE {$prefix}communications_send
+				 SET {$column} = {$column} + 1,
+				     updatedTime = NOW()
+				 WHERE trackerId = " . $db->quote($trackerId)
+			)->execute();
+		} catch (Exception $e) {
+			// Summary table is best-effort
+		}
+	}
+
+	/**
+	 * Log an unsubscribe to the audit trail table.
+	 */
+	private static function _logUnsubscribe($userId, $channel, $reason)
+	{
+		try {
+			$db = Db::connect('Communications');
+			$prefix = $db->prefix();
+			$db->rawQuery(
+				"INSERT INTO {$prefix}communications_unsubscribe
+				 (userId, channel, reason, insertedTime)
+				 VALUES (
+				   " . $db->quote($userId) . ",
+				   " . $db->quote($channel) . ",
+				   " . $db->quote($reason) . ",
+				   NOW()
+				 ) ON DUPLICATE KEY UPDATE
+				   reason = VALUES(reason),
+				   insertedTime = NOW()"
+			)->execute();
+		} catch (Exception $e) {
+			// Audit log is best-effort
+		}
+	}
+}

@@ -1,0 +1,116 @@
+{
+	"Q": {
+		"pluginInfo": {
+			"Communications": {
+				"version": "1.1.0",
+				"compatible": "1.0",
+				"requires": {
+					"Q": "1.0",
+					"Users": "1.0",
+					"Streams": "1.0",
+					"Metrics": "0.8"
+				},
+				"connections": ["Users", "Streams", "Metrics", "Communications"]
+			}
+		},
+		"handlersBeforeEvent": {
+		},
+		"handlersAfterEvent": {
+			"Users/email/bounce": ["Communications/after/Users_email_bounce"],
+			"Users/mobile/status": ["Communications/after/Users_mobile_status"]
+		},
+		"routes": {
+			"Communications/list/subscribe": {
+				"module": "Communications",
+				"action": "list/subscribe"
+			},
+			"Communications/list/unsubscribe": {
+				"module": "Communications",
+				"action": "list/unsubscribe"
+			},
+			"Communications/send": {
+				"module": "Communications",
+				"action": "send"
+			},
+			"Communications/track/open/:messageId": {
+				"module": "Communications",
+				"action": "track/open"
+			},
+			"Communications/track/click/:messageId": {
+				"module": "Communications",
+				"action": "track/click"
+			},
+			"Communications/unsubscribe/:token": {
+				"module": "Communications",
+				"action": "unsubscribe"
+			},
+			"Communications/relay": {
+				"module": "Communications",
+				"action": "relay"
+			},
+			"Communications/abtest": {
+				"module": "Communications",
+				"action": "abtest"
+			},
+			"Communications/performance": {
+				"module": "Communications",
+				"action": "performance"
+			}
+		},
+		"javascript": {
+			"Communications": {
+				"files": ["Communications.js"]
+			}
+		}
+	},
+	"Communications": {
+		"relay": {
+			"smtp": {
+				"host": null,
+				"port": 587,
+				"username": null,
+				"password": null,
+				"from": null,
+				"fromName": null
+			},
+			"twilio": {
+				"sid": null,
+				"token": null,
+				"from": null
+			},
+			"ses": {
+				"key": null,
+				"secret": null,
+				"region": "us-east-1",
+				"from": null
+			}
+		},
+		"digest": {
+			"enabled": false,
+			"schedule": "0 8 * * *",
+			"maxPerBatch": 500
+		},
+		"tracking": {
+			"pixel": true,
+			"clicks": true,
+			"baseUrl": null
+		},
+		"unsubscribe": {
+			"tokenExpiry": 2592000
+		},
+		"drip": {
+			"enabled": false
+		},
+		"abtest": {
+			"evaluateSchedule": "*/15 * * * *",
+			"defaultConfidence": 0.95,
+			"defaultMinSendsPerVariant": 50,
+			"defaultMaxDurationHours": 168
+		},
+		"autoOptimize": {
+			"enabled": false,
+			"metric": "clickRate",
+			"minSendsBeforeRecommend": 10
+		}
+	}
+}

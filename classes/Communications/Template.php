@@ -5,7 +5,7 @@
 
 /**
  * Manages Communications/template streams — reusable email/SMS templates
- * rendered via Q_View with merge fields. Also provides performance
+ * rendered via Q::view with merge fields. Also provides performance
  * ranking based on open/click tracking data.
  *
  * @class Communications_Template
@@ -22,7 +22,7 @@ class Communications_Template
 	 * @param {string} $channel      'email' or 'sms'
 	 * @param {string} $subject      Email subject line (ignored for SMS); supports {{merge}} tags
 	 * @param {string} $body         Template body (HTML for email, plain text for SMS)
-	 * @param {string} [$viewName]   Q_View path override; defaults to Communications/email/default.php
+	 * @param {string} [$viewName]   Q::view path override; defaults to Communications/email/default.php
 	 * @return {Streams_Stream}
 	 */
 	static function create(
@@ -65,9 +65,11 @@ class Communications_Template
 		// Subject: simple {{variable}} replacement
 		$subject = self::interpolate($template->content, $fields);
 
-		// Body: rendered through Q_View if template file exists, else plain interpolation
-		$body = Q_View::exists($viewName . '.php')
-			? Q_View::render($viewName . '.php', array_merge($fields, array('body' => $rawBody)))
+		// Body: rendered through Q::view if template file exists, else plain interpolation
+		$body = Q::canView($viewName . '.php')
+			? Q::view($viewName . '.php', array_merge($fields, array(
+				'body' => self::interpolate($rawBody, $fields)
+			)))
 			: self::interpolate($rawBody, $fields);
 
 		return array(

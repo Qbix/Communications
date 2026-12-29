@@ -97,7 +97,7 @@ class Communications_Digest
 		}
 
 		// Render digest wrapper view
-		$digestHtml = Q_View::render('Communications/email/digest.php', array(
+		$digestHtml = Q::view('Communications/email/digest.php', array(
 			'items' => $items
 		));
 

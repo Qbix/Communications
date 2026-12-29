@@ -28,7 +28,7 @@ class Communications
 	 * @param {string} $publisherId Publisher of the Communications/list stream
 	 * @param {string} $streamName  Name of the Communications/list stream
 	 * @param {string} $templateId  Name of the Communications/template stream to render
-	 * @param {array}  $fields      Extra merge fields passed to Q_View
+	 * @param {array}  $fields      Extra merge fields for the template
 	 * @param {array}  [$options]
 	 *   @param {string} [$options.channel='email'] 'email' or 'mobile'
 	 *   @param {bool}   [$options.digest=false] Queue in digest instead of sending now

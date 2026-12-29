@@ -11,7 +11,7 @@ function Communications_unsubscribe_get($params = array())
 	$token = Q::ifset($params, 'token', Q_Request::get('token', ''));
 
 	if (!$token) {
-		Q_Response::setSlot('content', Q_View::render(
+		Q_Response::setSlot('content', Q::view(
 			'Communications/unsubscribe/error.php',
 			array('error' => 'Missing token')
 		));
@@ -21,7 +21,7 @@ function Communications_unsubscribe_get($params = array())
 	// Validate token: payload.sig
 	$parts = explode('.', $token, 2);
 	if (count($parts) !== 2) {
-		Q_Response::setSlot('content', Q_View::render(
+		Q_Response::setSlot('content', Q::view(
 			'Communications/unsubscribe/error.php',
 			array('error' => 'Invalid token')
 		));
@@ -32,7 +32,7 @@ function Communications_unsubscribe_get($params = array())
 	$expected = substr(hash_hmac('sha256', $payload, Q_Config::get('Q', 'internal', 'secret', '')), 0, 16);
 
 	if (!hash_equals($expected, $sig)) {
-		Q_Response::setSlot('content', Q_View::render(
+		Q_Response::setSlot('content', Q::view(
 			'Communications/unsubscribe/error.php',
 			array('error' => 'Invalid or expired token')
 		));
@@ -45,7 +45,7 @@ function Communications_unsubscribe_get($params = array())
 	$expiry  = Q::ifset($data, 'exp', 0);
 
 	if (!$userId || time() > $expiry) {
-		Q_Response::setSlot('content', Q_View::render(
+		Q_Response::setSlot('content', Q::view(
 			'Communications/unsubscribe/error.php',
 			array('error' => 'Token expired')
 		));
@@ -54,7 +54,7 @@ function Communications_unsubscribe_get($params = array())
 
 	Communications::unsubscribe($userId, $channel, 'one_click');
 
-	Q_Response::setSlot('content', Q_View::render(
+	Q_Response::setSlot('content', Q::view(
 		'Communications/unsubscribe/success.php',
 		array('channel' => $channel)
 	));

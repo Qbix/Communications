@@ -73,11 +73,7 @@ function Communications_after_Safespace_email_received($params, &$result)
 
     $senderUser = null;
     try {
-        $rows = Users_User::select('*')
-            ->where(array('emailAddress' => $from))
-            ->limit(1)
-            ->fetchDbRows();
-        $senderUser = $rows ? $rows[0] : null;
+        $senderUser = Users::userFromContactInfo('email', $from);
     } catch (Exception $e) {
         // user not found — fine, we may still route by thread
     }

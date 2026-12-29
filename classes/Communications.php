@@ -634,11 +634,7 @@ class Communications
 		// Identify sender
 		$senderUser = null;
 		try {
-			$rows = Users_User::select('*')
-				->where(array('emailAddress' => $from))
-				->limit(1)
-				->fetchDbRows();
-			$senderUser = $rows ? $rows[0] : null;
+			$senderUser = Users::userFromContactInfo('email', $from);
 		} catch (Exception $e) {}
 
 		// Look up original stream via threadId

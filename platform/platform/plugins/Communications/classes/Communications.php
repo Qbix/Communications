@@ -159,6 +159,19 @@ class Communications
 				);
 			}
 
+			// Let CRM plugins gate delivery (e.g. engagement-based suppression)
+			$sendParams = array(
+				'userId'    => $userId,
+				'channel'   => $channel,
+				'trackerId' => $tracker->id,
+				'templateId' => $effectiveTemplate->name,
+			);
+			Q::event('Communications/send', $sendParams, 'before');
+			if (!empty($sendParams['_safespace_blocked'])) {
+				$skipped++;
+				continue;
+			}
+
 			// Transactional dispatch via Users
 			Users::deliver($userId, 'Communications', 'broadcast', $mergeFields, $textArray);
 
@@ -212,6 +225,15 @@ class Communications
 
 		// Update denormalized summary
 		self::_updateSendSummary($trackerId, 'openCount');
+
+		// Notify CRM and other plugins
+		Q::event('Communications/delivery', array(
+			'trackerId' => $trackerId,
+			'userId'    => $userId,
+			'eventType' => 'open',
+			'data'      => array(),
+			'abtestId'  => $abtestId,
+		), 'after');
 	}
 
 	/**
@@ -247,6 +269,15 @@ class Communications
 
 		// Update denormalized summary
 		self::_updateSendSummary($trackerId, 'clickCount');
+
+		// Notify CRM and other plugins
+		Q::event('Communications/delivery', array(
+			'trackerId' => $trackerId,
+			'userId'    => $userId,
+			'eventType' => 'click',
+			'data'      => array('url' => $url),
+			'abtestId'  => $abtestId,
+		), 'after');
 	}
 
 	/**
@@ -265,6 +296,14 @@ class Communications
 			return;
 		}
 		self::postDeliveryEvent($trackerId, $userId, $eventType, $data);
+
+		// Notify CRM and other plugins
+		Q::event('Communications/delivery', array(
+			'trackerId' => $trackerId,
+			'userId'    => $userId,
+			'eventType' => $eventType,
+			'data'      => $data,
+		), 'after');
 
 		// Auto-unsubscribe on hard bounce or spam complaint
 		if (in_array($eventType, array('bounce', 'complaint'))) {
@@ -448,7 +487,154 @@ class Communications
 		}
 	}
 
+	// ── Inbound email routing ───────────────────────────────────
+
+	/**
+	 * Route an inbound email to the correct stream thread.
+	 *
+	 * Extracts In-Reply-To / References headers, looks up the original
+	 * outgoing message in Streams_Message, posts the reply to that stream,
+	 * and fires Q::event('Communications/email/routed') so app plugins
+	 * (Safespace CRM, Groups, etc.) can react.
+	 *
+	 * Called by Communications/after/Q_relay_email_incoming (the handler
+	 * for SafeServer's native SMTP).
+	 *
+	 * @method routeInboundEmail
+	 * @static
+	 * @param {array} $params  Normalized email params (from, to, subject, text, html, headers, messageId, etc.)
+	 * @return {array} {ok, from, streamName, publisherId, threadId}
+	 */
+	static function routeInboundEmail($params)
+	{
+		$from      = trim($params['from'] ?? '');
+		$to        = $params['to'] ?? '';
+		if (is_array($to)) $to = reset($to);
+		$to        = trim($to);
+		$subject   = $params['subject'] ?? '';
+		$text      = $params['text'] ?? '';
+		$html      = $params['html'] ?? '';
+		$headers   = $params['headers'] ?? array();
+		$messageId = $params['messageId'] ?? '';
+
+		if (!$from) return array('ok' => false, 'reason' => 'no sender');
+
+		// Ignored senders
+		$ignorePatterns = Q_Config::get('Q', 'Communications', 'email', 'reply', 'ignore', array());
+		foreach ($ignorePatterns as $pattern) {
+			if (fnmatch($pattern, $from)) {
+				return array('ok' => false, 'reason' => 'ignored');
+			}
+		}
+
+		// Extract threading headers
+		$inReplyTo = self::_parseMessageIdHeader($headers['in-reply-to'] ?? '');
+		$references = self::_parseReferencesHeader($headers['references'] ?? '');
+		$threadId = $inReplyTo ?: (count($references) ? end($references) : '');
+
+		// Identify sender
+		$senderUser = null;
+		try {
+			$rows = Users_User::select('*')
+				->where(array('emailAddress' => $from))
+				->limit(1)
+				->fetchDbRows();
+			$senderUser = $rows ? $rows[0] : null;
+		} catch (Exception $e) {}
+
+		// Look up original stream via threadId
+		$streamName  = null;
+		$publisherId = null;
+
+		if ($threadId) {
+			try {
+				$escaped = str_replace(array('\\', '%', '_'), array('\\\\', '\\%', '\\_'), $threadId);
+				$rows = Streams_Message::select('*')
+					->where(array('type' => 'Communications/email/sent'))
+					->andWhere("instructions LIKE '%\"messageId\":\"%{$escaped}%\"%'")
+					->limit(1)
+					->fetchDbRows();
+				if ($rows) {
+					$streamName  = $rows[0]->streamName;
+					$publisherId = $rows[0]->publisherId;
+				}
+			} catch (Exception $e) {}
+		}
+
+		// Fall back: sender's inbox stream
+		if (!$streamName && $senderUser) {
+			$fallback = Q_Config::get('Q', 'Communications', 'email', 'reply', 'fallbackStream', 'Communications/inbox');
+			$publisherId = $senderUser->id;
+			$streamName  = $fallback . '/' . $senderUser->id;
+		}
+
+		// Post reply message
+		$posted = null;
+		if ($streamName && $publisherId) {
+			$msgType = Q_Config::get('Q', 'Communications', 'email', 'reply', 'streamType', 'Streams/text');
+			$content = $text ?: strip_tags($html);
+			try {
+				$posted = Streams_Message::post($publisherId, $publisherId, $streamName, array(
+					'type'         => $msgType,
+					'content'      => $content,
+					'instructions' => Q::json_encode(array(
+						'source'      => 'email',
+						'from'        => $from,
+						'to'          => $to,
+						'subject'     => $subject,
+						'messageId'   => $messageId,
+						'inReplyTo'   => $inReplyTo,
+						'references'  => $references,
+						'html'        => $html ?: null,
+						'attachments' => !empty($params['attachments']) ? count($params['attachments']) : 0,
+					)),
+				));
+			} catch (Exception $e) {
+				Q::log('Communications::routeInboundEmail: post failed: ' . $e->getMessage(), 'warning');
+			}
+		}
+
+		// Notify app plugins
+		Q::event('Communications/email/routed', array(
+			'from'        => $from,
+			'to'          => $to,
+			'subject'     => $subject,
+			'text'        => $text,
+			'html'        => $html,
+			'messageId'   => $messageId,
+			'inReplyTo'   => $inReplyTo,
+			'threadId'    => $threadId,
+			'senderUser'  => $senderUser,
+			'streamName'  => $streamName,
+			'publisherId' => $publisherId,
+			'posted'      => $posted,
+		), 'after');
+
+		return array(
+			'ok'          => true,
+			'from'        => $from,
+			'streamName'  => $streamName,
+			'publisherId' => $publisherId,
+			'threadId'    => $threadId,
+		);
+	}
+
 	// ── Private helpers ──────────────────────────────────────────
+
+	private static function _parseMessageIdHeader($header)
+	{
+		if (preg_match('/<([^>]+)>/', $header, $m)) {
+			return trim($m[1]);
+		}
+		return trim(trim($header), '<>');
+	}
+
+	private static function _parseReferencesHeader($header)
+	{
+		if (!$header) return array();
+		preg_match_all('/<([^>]+)>/', $header, $m);
+		return $m[1] ?? array();
+	}
 
 	/**
 	 * Increment a counter on the denormalized communications_send summary.

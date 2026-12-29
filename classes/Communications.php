@@ -33,6 +33,8 @@ class Communications
 	 *   @param {string} [$options.channel='email'] 'email' or 'mobile'
 	 *   @param {bool}   [$options.digest=false] Queue in digest instead of sending now
 	 *   @param {string} [$options.abtestId] A/B test ID — overrides templateId per recipient
+	 *   @param {bool}   [$options.usePending=false] Also send to addresses not yet verified,
+	 *     such as those of people added as contacts who have never signed up
 	 * @return {array} ['sent'=>int, 'queued'=>int, 'skipped'=>int]
 	 */
 	static function broadcast(
@@ -143,21 +145,7 @@ class Communications
 				$mergeFields['_variantIndex'] = $variantIndex;
 			}
 
-			if ($channel === 'email') {
-				$subject   = Q_View::renderTemplate($effectiveTemplate->content, $mergeFields);
-				$htmlBody  = Q_View::render(
-					"Communications/email/{$effectiveTemplate->getAttribute('templateName', 'default')}.php",
-					$mergeFields
-				);
-				$textArray = array(
-					'subject' => $subject,
-					'body'    => $htmlBody
-				);
-			} else {
-				$textArray = array(
-					'body' => Q_View::renderTemplate($effectiveTemplate->content, $mergeFields)
-				);
-			}
+			$rendered = Communications_Template::render($effectiveTemplate, $mergeFields);
 
 			// Let CRM plugins gate delivery (e.g. engagement-based suppression)
 			$sendParams = array(
@@ -173,7 +161,10 @@ class Communications
 			}
 
 			// Transactional dispatch via Users
-			Users::deliver($userId, 'Communications', 'broadcast', $mergeFields, $textArray);
+			if (!self::dispatch($userId, $channel, $rendered, $options)) {
+				$skipped++;
+				continue;
+			}
 
 			// Log delivery as a stream message on the list stream
 			$list->post($publisherId, array(
@@ -191,6 +182,43 @@ class Communications
 		}
 
 		return array('sent' => $sent, 'queued' => $queued, 'skipped' => $skipped);
+	}
+
+	/**
+	 * Send one rendered message on the channel it was written for.
+	 *
+	 * @method dispatch
+	 * @static
+	 * @param {string} $userId
+	 * @param {string} $channel 'email', or 'sms' / 'mobile'
+	 * @param {array} $rendered What Communications_Template::render() returned
+	 * @param {array} [$options]
+	 *   @param {bool} [$options.usePending=false] Fall back to the unverified address
+	 * @return {bool} False if the user has no address on this channel
+	 */
+	static function dispatch($userId, $channel, $rendered, $options = array())
+	{
+		$user = Users_User::fetch($userId, true);
+		$usePending = Q::ifset($options, 'usePending', false);
+		$fields = array('body' => $rendered['body']);
+		if ($channel === 'email') {
+			$address = $user->emailAddress
+				?: ($usePending ? $user->emailAddressPending : null);
+			if (!$address) {
+				return false;
+			}
+			$email = new Users_Email(array('address' => $address));
+			$email->sendMessage($rendered['subject'], 'Communications/email/broadcast.php', $fields, array('html' => true));
+			return true;
+		}
+		$number = $user->mobileNumber
+			?: ($usePending ? $user->mobileNumberPending : null);
+		if (!$number) {
+			return false;
+		}
+		$mobile = new Users_Mobile(array('number' => $number));
+		$mobile->sendMessage('Communications/mobile/broadcast.php', $fields);
+		return true;
 	}
 
 	/**

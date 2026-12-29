@@ -107,7 +107,7 @@ class Communications_Template
 			? '(clickCount / sentCount)' : '(openCount / sentCount)';
 
 		$db = Db::connect('Communications');
-		$prefix = $db->prefix();
+		$prefix = $db->prefix;
 
 		$rows = $db->rawQuery(
 			"SELECT trackerId, sentCount, openCount, clickCount,

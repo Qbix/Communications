@@ -743,7 +743,7 @@ class Communications
 	{
 		try {
 			$db = Db::connect('Communications');
-			$prefix = $db->prefix();
+			$prefix = $db->prefix;
 			$db->rawQuery(
 				"INSERT INTO {$prefix}send
 				 (trackerId, publisherId, channel, sentCount)
@@ -767,7 +767,7 @@ class Communications
 	{
 		try {
 			$db = Db::connect('Communications');
-			$prefix = $db->prefix();
+			$prefix = $db->prefix;
 			$db->rawQuery(
 				"UPDATE {$prefix}send
 				 SET {$column} = {$column} + 1,
@@ -786,7 +786,7 @@ class Communications
 	{
 		try {
 			$db = Db::connect('Communications');
-			$prefix = $db->prefix();
+			$prefix = $db->prefix;
 			$db->rawQuery(
 				"REPLACE INTO {$prefix}unsubscribe
 				 (userId, channel, reason, insertedTime)

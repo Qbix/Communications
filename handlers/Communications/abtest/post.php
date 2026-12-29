@@ -74,7 +74,7 @@ function Communications_abtest_post($params = array())
 		Q_Request::requireFields(array('testId'), true);
 		$testId = $_REQUEST['testId'];
 		$db = Db::connect('Communications');
-		$prefix = $db->prefix();
+		$prefix = $db->prefix;
 		$db->rawQuery(
 			"UPDATE {$prefix}ab_test
 			 SET status = 'cancelled', concludedTime = CURRENT_TIMESTAMP,

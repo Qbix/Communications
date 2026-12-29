@@ -62,7 +62,7 @@ class Communications_ABTest
 		$maxHours = (int) Q::ifset($options, 'maxDurationHours', 168);
 
 		$db = Db::connect('Communications');
-		$prefix = $db->prefix();
+		$prefix = $db->prefix;
 
 		$testId = uniqid('ab-', true);
 
@@ -128,7 +128,7 @@ class Communications_ABTest
 	static function assign($testId, $userId)
 	{
 		$db = Db::connect('Communications');
-		$prefix = $db->prefix();
+		$prefix = $db->prefix;
 
 		// Load test
 		$test = $db->rawQuery(
@@ -218,7 +218,7 @@ class Communications_ABTest
 	static function recordEvent($testId, $variantIndex, $event)
 	{
 		$db = Db::connect('Communications');
-		$prefix = $db->prefix();
+		$prefix = $db->prefix;
 
 		$col = ($event === 'click') ? 'clickCount' : 'openCount';
 
@@ -245,7 +245,7 @@ class Communications_ABTest
 	static function evaluate($testId)
 	{
 		$db = Db::connect('Communications');
-		$prefix = $db->prefix();
+		$prefix = $db->prefix;
 
 		$test = $db->rawQuery(
 			"SELECT * FROM {$prefix}ab_test
@@ -363,7 +363,7 @@ class Communications_ABTest
 	static function evaluateAll()
 	{
 		$db = Db::connect('Communications');
-		$prefix = $db->prefix();
+		$prefix = $db->prefix;
 
 		$tests = $db->rawQuery(
 			"SELECT testId FROM {$prefix}ab_test
@@ -394,7 +394,7 @@ class Communications_ABTest
 	static function status($testId)
 	{
 		$db = Db::connect('Communications');
-		$prefix = $db->prefix();
+		$prefix = $db->prefix;
 
 		$test = $db->rawQuery(
 			"SELECT * FROM {$prefix}ab_test
@@ -445,7 +445,7 @@ class Communications_ABTest
 	private static function _conclude($testId, $variants, $metric, $reason, $winnerIdx = null, $confidence = null)
 	{
 		$db = Db::connect('Communications');
-		$prefix = $db->prefix();
+		$prefix = $db->prefix;
 
 		// If expired without significance, pick the best-performing anyway
 		if ($reason === 'expired' && $winnerIdx === null) {

@@ -14,8 +14,9 @@ function Communications_abtest_post($params = array())
 	switch ($action) {
 
 	case 'create':
-		$name = Q_Request::required('name');
-		$variants = Q_Request::required('variants');
+		Q_Request::requireFields(array('name', 'variants'), true);
+		$name = $_REQUEST['name'];
+		$variants = $_REQUEST['variants'];
 		if (is_string($variants)) {
 			$variants = Q::json_decode($variants, true);
 		}
@@ -41,7 +42,8 @@ function Communications_abtest_post($params = array())
 		return;
 
 	case 'status':
-		$testId = Q_Request::required('testId');
+		Q_Request::requireFields(array('testId'), true);
+		$testId = $_REQUEST['testId'];
 		$result = Communications_ABTest::status($testId);
 		if (!$result) {
 			throw new Q_Exception("Test not found");
@@ -69,7 +71,8 @@ function Communications_abtest_post($params = array())
 		return;
 
 	case 'cancel':
-		$testId = Q_Request::required('testId');
+		Q_Request::requireFields(array('testId'), true);
+		$testId = $_REQUEST['testId'];
 		$db = Db::connect('Communications');
 		$prefix = $db->prefix();
 		$db->rawQuery(

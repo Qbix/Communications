@@ -2,8 +2,9 @@
 function Communications_list_unsubscribe_post($params = array())
 {
 	$loggedInUser = Users::loggedInUser(true);
-	$publisherId  = Q_Request::required('publisherId');
-	$streamName   = Q_Request::required('streamName');
+	Q_Request::requireFields(array('publisherId', 'streamName'), true);
+	$publisherId  = $_REQUEST['publisherId'];
+	$streamName   = $_REQUEST['streamName'];
 	$channel      = Q_Request::get('channel', 'all');
 
 	Communications_List::unsubscribe($publisherId, $streamName, $loggedInUser->id, $channel);

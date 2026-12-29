@@ -158,8 +158,8 @@ class Communications
 				'trackerId' => $tracker->id,
 				'templateId' => $effectiveTemplate->name,
 			);
-			Q::event('Communications/send', $sendParams, 'before');
-			if (!empty($sendParams['_safespace_blocked'])) {
+			// Params are passed by value, so a handler says no by setting $result to false
+			if (false === Q::event('Communications/send', $sendParams, 'before')) {
 				$skipped++;
 				continue;
 			}

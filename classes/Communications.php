@@ -146,6 +146,10 @@ class Communications
 			}
 
 			$rendered = Communications_Template::render($effectiveTemplate, $mergeFields);
+			if ($channel === 'email'
+			and Q_Config::get('Communications', 'tracking', 'clicks', true)) {
+				$rendered['body'] = self::trackLinks($rendered['body'], $messageId);
+			}
 
 			// Let CRM plugins gate delivery (e.g. engagement-based suppression)
 			$sendParams = array(
@@ -200,6 +204,51 @@ class Communications
 			'module' => 'Communications',
 			'action' => $action
 		), $fields));
+	}
+
+	/**
+	 * Point the links of an HTML message at Communications/track/click,
+	 * so that following one is recorded. Our own links are left as they are.
+	 *
+	 * @method trackLinks
+	 * @static
+	 * @param {string} $html
+	 * @param {string} $messageId From generateMessageId()
+	 * @return {string}
+	 */
+	static function trackLinks($html, $messageId)
+	{
+		return preg_replace_callback(
+			'/(<a\b[^>]*?\shref=)(["\'])(https?:\/\/.*?)\2/is',
+			function ($m) use ($messageId) {
+				$url = html_entity_decode($m[3], ENT_QUOTES, 'UTF-8');
+				if (strpos($url, Q_Request::baseUrl() . '/Communications/') === 0) {
+					return $m[0];
+				}
+				$tracked = Communications::url('track/click', compact('messageId'))
+					. '?' . http_build_query(array(
+						'url' => $url,
+						'sig' => Communications::signLink($messageId, $url)
+					));
+				return $m[1] . $m[2] . htmlspecialchars($tracked) . $m[2];
+			},
+			$html
+		);
+	}
+
+	/**
+	 * Signature that ties a tracked link to the message it was sent in.
+	 *
+	 * @method signLink
+	 * @static
+	 * @param {string} $messageId
+	 * @param {string} $url
+	 * @return {string}
+	 */
+	static function signLink($messageId, $url)
+	{
+		return substr(hash_hmac('sha256', $messageId . ' ' . $url,
+			Q_Config::get('Q', 'internal', 'secret', '')), 0, 16);
 	}
 
 	/**

@@ -76,8 +76,8 @@ function Communications_abtest_post($params = array())
 		$db = Db::connect('Communications');
 		$prefix = $db->prefix();
 		$db->rawQuery(
-			"UPDATE {$prefix}communications_ab_test
-			 SET status = 'cancelled', concludedTime = NOW(),
+			"UPDATE {$prefix}ab_test
+			 SET status = 'cancelled', concludedTime = CURRENT_TIMESTAMP,
 			     concludedReason = 'manual'
 			 WHERE testId = " . $db->quote($testId) . "
 			 AND publisherId = " . $db->quote($loggedInUser->id)

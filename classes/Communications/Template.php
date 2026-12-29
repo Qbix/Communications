@@ -112,7 +112,7 @@ class Communications_Template
 		$rows = $db->rawQuery(
 			"SELECT trackerId, sentCount, openCount, clickCount,
 			        bounceCount, unsubCount
-			 FROM {$prefix}communications_send
+			 FROM {$prefix}send
 			 WHERE publisherId = " . $db->quote($publisherId) . "
 			 AND channel = " . $db->quote($channel) . "
 			 AND sentCount >= " . $minSends . "

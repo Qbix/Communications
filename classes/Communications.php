@@ -185,6 +185,10 @@ class Communications
 			$sent++;
 		}
 
+		if ($sent) {
+			self::_startSendSummary($tracker->id, $publisherId, $channel, $sent);
+		}
+
 		return array('sent' => $sent, 'queued' => $queued, 'skipped' => $skipped);
 	}
 
@@ -732,6 +736,30 @@ class Communications
 	}
 
 	/**
+	 * Add the row of the denormalized summary that opens and clicks are counted on.
+	 */
+	private static function _startSendSummary($trackerId, $publisherId, $channel, $sentCount)
+	{
+		try {
+			$db = Db::connect('Communications');
+			$prefix = $db->prefix();
+			$db->rawQuery(
+				"INSERT INTO {$prefix}send
+				 (trackerId, publisherId, channel, sentCount)
+				 VALUES (
+				   " . $db->quote($trackerId) . ",
+				   " . $db->quote($publisherId) . ",
+				   " . $db->quote($channel === 'email' ? 'email' : 'sms') . ",
+				   " . intval($sentCount) . "
+				 )"
+			)->execute();
+		} catch (Exception $e) {
+			// Summary table is best-effort
+			Q::log($e, 'Communications');
+		}
+	}
+
+	/**
 	 * Increment a counter on the denormalized communications_send summary.
 	 */
 	private static function _updateSendSummary($trackerId, $column)
@@ -740,9 +768,9 @@ class Communications
 			$db = Db::connect('Communications');
 			$prefix = $db->prefix();
 			$db->rawQuery(
-				"UPDATE {$prefix}communications_send
+				"UPDATE {$prefix}send
 				 SET {$column} = {$column} + 1,
-				     updatedTime = NOW()
+				     updatedTime = CURRENT_TIMESTAMP
 				 WHERE trackerId = " . $db->quote($trackerId)
 			)->execute();
 		} catch (Exception $e) {
@@ -759,16 +787,14 @@ class Communications
 			$db = Db::connect('Communications');
 			$prefix = $db->prefix();
 			$db->rawQuery(
-				"INSERT INTO {$prefix}communications_unsubscribe
+				"REPLACE INTO {$prefix}unsubscribe
 				 (userId, channel, reason, insertedTime)
 				 VALUES (
 				   " . $db->quote($userId) . ",
 				   " . $db->quote($channel) . ",
 				   " . $db->quote($reason) . ",
-				   NOW()
-				 ) ON DUPLICATE KEY UPDATE
-				   reason = VALUES(reason),
-				   insertedTime = NOW()"
+				   CURRENT_TIMESTAMP
+				 )"
 			)->execute();
 		} catch (Exception $e) {
 			// Audit log is best-effort

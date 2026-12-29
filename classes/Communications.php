@@ -661,6 +661,11 @@ class Communications
 			$fallback = Q_Config::get('Q', 'Communications', 'email', 'reply', 'fallbackStream', 'Communications/inbox');
 			$publisherId = $senderUser->id;
 			$streamName  = $fallback . '/' . $senderUser->id;
+			$_unused = null;
+			Streams_Stream::fetchOrCreate($publisherId, $publisherId, $streamName, array(
+				'type'  => 'Streams/chat',
+				'title' => 'Inbox'
+			), $_unused, array('skipAccess' => true));
 		}
 
 		// Post reply message
@@ -683,7 +688,7 @@ class Communications
 						'html'        => $html ?: null,
 						'attachments' => !empty($params['attachments']) ? count($params['attachments']) : 0,
 					)),
-				));
+				), true);
 			} catch (Exception $e) {
 				Q::log('Communications::routeInboundEmail: post failed: ' . $e->getMessage(), 'warning');
 			}

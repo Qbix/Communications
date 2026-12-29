@@ -45,7 +45,7 @@ class Communications_List
 		$stream = Streams::fetchOne($publisherId, $publisherId, $streamName, true);
 
 		// Join stream (level 10 = subscribed)
-		Streams::join($publisherId, $streamName, $userId);
+		Streams::join($userId, $publisherId, array($stream), array('skipAccess' => true));
 
 		// Remove unsubscribe opt-out
 		foreach (array('email', 'sms') as $channel) {
@@ -72,7 +72,7 @@ class Communications_List
 	static function unsubscribe($publisherId, $streamName, $userId, $channel = 'all')
 	{
 		// Leave stream participation
-		Streams::leave($publisherId, $streamName, $userId);
+		Streams::leave($userId, $publisherId, array($streamName), array('skipAccess' => true));
 
 		$channels = ($channel === 'all') ? array('email', 'sms') : array($channel);
 		foreach ($channels as $ch) {

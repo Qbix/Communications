@@ -185,6 +185,24 @@ class Communications
 	}
 
 	/**
+	 * Address of one of this plugin's pages, for use inside a message.
+	 * Goes through the routes, so the ids end up in the path.
+	 *
+	 * @method url
+	 * @static
+	 * @param {string} $action Such as 'track/open'
+	 * @param {array} $fields The fields named in the route
+	 * @return {string}
+	 */
+	static function url($action, $fields = array())
+	{
+		return Q_Uri::url(array_merge(array(
+			'module' => 'Communications',
+			'action' => $action
+		), $fields));
+	}
+
+	/**
 	 * Send one rendered message on the channel it was written for.
 	 *
 	 * @method dispatch
@@ -471,7 +489,7 @@ class Communications
 		)));
 		$sig   = substr(hash_hmac('sha256', $payload, Q_Config::get('Q', 'internal', 'secret', '')), 0, 16);
 		$token = $payload . '.' . $sig;
-		return Q_Uri::url('Communications/unsubscribe/' . urlencode($token));
+		return self::url('unsubscribe', array('token' => $token));
 	}
 
 	/**

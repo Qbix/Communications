@@ -24,7 +24,7 @@
   <div class="body">
     <?php echo $body /* rendered HTML from template content */ ?>
     <?php if (!empty($messageId) && Q_Config::get('Communications', 'tracking', 'pixel', true)): ?>
-    <img src="<?php echo htmlspecialchars(Q_Uri::url('Communications/track/open/' . urlencode($messageId))) ?>"
+    <img src="<?php echo htmlspecialchars(Communications::url('track/open', array('messageId' => $messageId))) ?>"
          width="1" height="1" alt="" style="display:block;width:1px;height:1px;">
     <?php endif; ?>
   </div>

@@ -17,7 +17,7 @@ function Communications_relay_get($params = array())
 {
 	$user = Users::loggedInUser();
 	if (!$user || !$user->hasRole('Users/admin')) {
-		$token = Q_Request::get('token', Q_Request::getHeader('X-Panel-Token', ''));
+		$token = Q_Request::get('token', Q::ifset($_SERVER, 'HTTP_X_PANEL_TOKEN', ''));
 		$validTokens = Q_Config::get('Q', 'webserver', 'panel', 'tokens', array());
 		if (!$token || !in_array($token, $validTokens)) {
 			http_response_code(403);

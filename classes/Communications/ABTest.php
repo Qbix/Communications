@@ -64,7 +64,7 @@ class Communications_ABTest
 		$db = Db::connect('Communications');
 		$prefix = $db->prefix();
 
-		$testId = Q_Utils::unique();
+		$testId = uniqid('ab-', true);
 
 		$db->rawQuery(
 			"INSERT INTO {$prefix}communications_ab_test

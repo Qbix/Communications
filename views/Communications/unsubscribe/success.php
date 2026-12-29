@@ -6,6 +6,6 @@
 <body>
 <h1>You've been unsubscribed</h1>
 <p>You will no longer receive <?php echo htmlspecialchars($channel) ?> messages from us.</p>
-<p>Changed your mind? <a href="<?php echo Q_Uri::url('/') ?>">Visit our site</a> to re-subscribe.</p>
+<p>Changed your mind? <a href="<?php echo Q_Request::baseUrl() ?>">Visit our site</a> to re-subscribe.</p>
 </body>
 </html>

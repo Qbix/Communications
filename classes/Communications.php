@@ -429,7 +429,7 @@ class Communications
 		$label = 'Communications/unsubscribed/' . $channel;
 		$contact = new Users_Contact();
 		$contact->userId  = 'Communications';
-		$contact->forUserId = $userId;
+		$contact->contactUserId = $userId;
 		$contact->label   = $label;
 		return (bool) $contact->retrieve();
 	}
@@ -448,7 +448,7 @@ class Communications
 		$label = 'Communications/unsubscribed/' . $channel;
 		$contact = new Users_Contact();
 		$contact->userId    = 'Communications';
-		$contact->forUserId = $userId;
+		$contact->contactUserId = $userId;
 		$contact->label     = $label;
 		$contact->nickname  = $reason;
 		$contact->save(true);
@@ -471,7 +471,7 @@ class Communications
 		$label = 'Communications/unsubscribed/' . $channel;
 		$contact = new Users_Contact();
 		$contact->userId    = 'Communications';
-		$contact->forUserId = $userId;
+		$contact->contactUserId = $userId;
 		$contact->label     = $label;
 		$contact->remove();
 	}

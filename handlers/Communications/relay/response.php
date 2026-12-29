@@ -13,17 +13,17 @@
  *   digest   array  Digest batch config (enabled, schedule)
  *   tracking array  Tracking config (opens, clicks, baseUrl)
  */
-function Communications_relay_get($params = array())
+function Communications_relay_response($params = array())
 {
 	$user = Users::loggedInUser();
 	if (!$user || !$user->hasRole('Users/admin')) {
 		$token = Q_Request::get('token', Q::ifset($_SERVER, 'HTTP_X_PANEL_TOKEN', ''));
 		$validTokens = Q_Config::get('Q', 'webserver', 'panel', 'tokens', array());
 		if (!$token || !in_array($token, $validTokens)) {
-			http_response_code(403);
-			header('Content-Type: application/json');
+			Q_Response::code(403);
+			Q_Response::header('Content-Type: application/json');
 			echo Q::json_encode(array('error' => 'Forbidden'));
-			exit;
+			return false;
 		}
 	}
 
@@ -68,12 +68,12 @@ function Communications_relay_get($params = array())
 	 */
 	Q::event('Communications/relay/status', array(), 'after');
 
-	header('Content-Type: application/json');
+	Q_Response::header('Content-Type: application/json');
 	echo Q::json_encode(array(
 		'email'    => $emailStatus,
 		'mobile'   => $mobileStatus,
 		'digest'   => $digestStatus,
 		'tracking' => $trackingStatus,
 	));
-	exit;
+	return false;
 }

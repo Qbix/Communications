@@ -16,9 +16,10 @@
  */
 function Communications_send_post($params = array())
 {
-	$publisherId = Q_Request::required('publisherId');
-	$streamName  = Q_Request::required('streamName');
-	$templateId  = Q_Request::required('templateId');
+	Q_Request::requireFields(array('publisherId', 'streamName', 'templateId'), true);
+	$publisherId = $_REQUEST['publisherId'];
+	$streamName  = $_REQUEST['streamName'];
+	$templateId  = $_REQUEST['templateId'];
 	$fieldsJson  = Q_Request::get('fields', '{}');
 	$channel     = Q_Request::get('channel', 'email');
 	$digest      = (bool) Q_Request::get('digest', false);

@@ -1,9 +1,40 @@
+-- Communications plugin schema
+-- Delivery events are stored in Streams (Communications/log/{trackerId}).
+-- This table is a fast denormalized summary for dashboard queries.
+
+CREATE TABLE IF NOT EXISTS `{{prefix}}send` (
+  `id`          bigint unsigned NOT NULL AUTO_INCREMENT,
+  `trackerId`   varbinary(63)  NOT NULL,
+  `publisherId` varbinary(31)  NOT NULL,
+  `channel`     enum('email','sms') NOT NULL DEFAULT 'email',
+  `sentCount`   int unsigned   NOT NULL DEFAULT 0,
+  `openCount`   int unsigned   NOT NULL DEFAULT 0,
+  `clickCount`  int unsigned   NOT NULL DEFAULT 0,
+  `bounceCount` int unsigned   NOT NULL DEFAULT 0,
+  `unsubCount`  int unsigned   NOT NULL DEFAULT 0,
+  `insertedTime` timestamp     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedTime`  timestamp     NULL ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `trackerId` (`trackerId`),
+  KEY `publisherId` (`publisherId`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Unsubscribe log (durable; Users_Contact is the authority but this
+-- gives an audit trail with timestamps and reasons).
+CREATE TABLE IF NOT EXISTS `{{prefix}}unsubscribe` (
+  `userId`       varbinary(31) NOT NULL,
+  `channel`      enum('email','sms') NOT NULL DEFAULT 'email',
+  `reason`       varchar(63)   NOT NULL DEFAULT 'user',
+  `insertedTime` timestamp     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`userId`, `channel`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 /**
  * Communications 1.1 — A/B testing tables and performance tracking
  */
 
 -- A/B tests
-CREATE TABLE IF NOT EXISTS `{{prefix}}communications_ab_test` (
+CREATE TABLE IF NOT EXISTS `{{prefix}}ab_test` (
   `testId`              varbinary(63)   NOT NULL,
   `publisherId`         varbinary(31)   NOT NULL,
   `name`                varchar(255)    NOT NULL DEFAULT '',
@@ -23,7 +54,7 @@ CREATE TABLE IF NOT EXISTS `{{prefix}}communications_ab_test` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- A/B test variants (one row per variant per test)
-CREATE TABLE IF NOT EXISTS `{{prefix}}communications_ab_variant` (
+CREATE TABLE IF NOT EXISTS `{{prefix}}ab_variant` (
   `testId`              varbinary(63)   NOT NULL,
   `variantIndex`        tinyint unsigned NOT NULL,
   `templateId`          varchar(255)    NOT NULL COMMENT 'Communications/template stream name',
@@ -32,7 +63,7 @@ CREATE TABLE IF NOT EXISTS `{{prefix}}communications_ab_variant` (
   `openCount`           int unsigned    NOT NULL DEFAULT 0,
   `clickCount`          int unsigned    NOT NULL DEFAULT 0,
   PRIMARY KEY (`testId`, `variantIndex`),
-  CONSTRAINT `fk_ab_variant_test` FOREIGN KEY (`testId`)
-    REFERENCES `{{prefix}}communications_ab_test` (`testId`)
+  CONSTRAINT `{{prefix}}fk_ab_variant_test` FOREIGN KEY (`testId`)
+    REFERENCES `{{prefix}}ab_test` (`testId`)
     ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

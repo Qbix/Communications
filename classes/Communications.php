@@ -28,11 +28,13 @@ class Communications
 	 * @param {string} $publisherId Publisher of the Communications/list stream
 	 * @param {string} $streamName  Name of the Communications/list stream
 	 * @param {string} $templateId  Name of the Communications/template stream to render
-	 * @param {array}  $fields      Extra merge fields passed to Q_View
+	 * @param {array}  $fields      Extra merge fields for the template
 	 * @param {array}  [$options]
 	 *   @param {string} [$options.channel='email'] 'email' or 'mobile'
 	 *   @param {bool}   [$options.digest=false] Queue in digest instead of sending now
 	 *   @param {string} [$options.abtestId] A/B test ID — overrides templateId per recipient
+	 *   @param {bool}   [$options.usePending=false] Also send to addresses not yet verified,
+	 *     such as those of people added as contacts who have never signed up
 	 * @return {array} ['sent'=>int, 'queued'=>int, 'skipped'=>int]
 	 */
 	static function broadcast(
@@ -143,20 +145,10 @@ class Communications
 				$mergeFields['_variantIndex'] = $variantIndex;
 			}
 
-			if ($channel === 'email') {
-				$subject   = Q_View::renderTemplate($effectiveTemplate->content, $mergeFields);
-				$htmlBody  = Q_View::render(
-					"Communications/email/{$effectiveTemplate->getAttribute('templateName', 'default')}.php",
-					$mergeFields
-				);
-				$textArray = array(
-					'subject' => $subject,
-					'body'    => $htmlBody
-				);
-			} else {
-				$textArray = array(
-					'body' => Q_View::renderTemplate($effectiveTemplate->content, $mergeFields)
-				);
+			$rendered = Communications_Template::render($effectiveTemplate, $mergeFields);
+			if ($channel === 'email'
+			and Q_Config::get('Communications', 'tracking', 'clicks', true)) {
+				$rendered['body'] = self::trackLinks($rendered['body'], $messageId);
 			}
 
 			// Let CRM plugins gate delivery (e.g. engagement-based suppression)
@@ -166,14 +158,17 @@ class Communications
 				'trackerId' => $tracker->id,
 				'templateId' => $effectiveTemplate->name,
 			);
-			Q::event('Communications/send', $sendParams, 'before');
-			if (!empty($sendParams['_safespace_blocked'])) {
+			// Params are passed by value, so a handler says no by setting $result to false
+			if (false === Q::event('Communications/send', $sendParams, 'before')) {
 				$skipped++;
 				continue;
 			}
 
 			// Transactional dispatch via Users
-			Users::deliver($userId, 'Communications', 'broadcast', $mergeFields, $textArray);
+			if (!self::dispatch($userId, $channel, $rendered, $options)) {
+				$skipped++;
+				continue;
+			}
 
 			// Log delivery as a stream message on the list stream
 			$list->post($publisherId, array(
@@ -190,7 +185,111 @@ class Communications
 			$sent++;
 		}
 
+		if ($sent) {
+			self::_startSendSummary($tracker->id, $publisherId, $channel, $sent);
+		}
+
 		return array('sent' => $sent, 'queued' => $queued, 'skipped' => $skipped);
+	}
+
+	/**
+	 * Address of one of this plugin's pages, for use inside a message.
+	 * Goes through the routes, so the ids end up in the path.
+	 *
+	 * @method url
+	 * @static
+	 * @param {string} $action Such as 'track/open'
+	 * @param {array} $fields The fields named in the route
+	 * @return {string}
+	 */
+	static function url($action, $fields = array())
+	{
+		return Q_Uri::url(array_merge(array(
+			'module' => 'Communications',
+			'action' => $action
+		), $fields));
+	}
+
+	/**
+	 * Point the links of an HTML message at Communications/track/click,
+	 * so that following one is recorded. Our own links are left as they are.
+	 *
+	 * @method trackLinks
+	 * @static
+	 * @param {string} $html
+	 * @param {string} $messageId From generateMessageId()
+	 * @return {string}
+	 */
+	static function trackLinks($html, $messageId)
+	{
+		return preg_replace_callback(
+			'/(<a\b[^>]*?\shref=)(["\'])(https?:\/\/.*?)\2/is',
+			function ($m) use ($messageId) {
+				$url = html_entity_decode($m[3], ENT_QUOTES, 'UTF-8');
+				if (strpos($url, Q_Request::baseUrl() . '/Communications/') === 0) {
+					return $m[0];
+				}
+				$tracked = Communications::url('track/click', compact('messageId'))
+					. '?' . http_build_query(array(
+						'url' => $url,
+						'sig' => Communications::signLink($messageId, $url)
+					));
+				return $m[1] . $m[2] . htmlspecialchars($tracked) . $m[2];
+			},
+			$html
+		);
+	}
+
+	/**
+	 * Signature that ties a tracked link to the message it was sent in.
+	 *
+	 * @method signLink
+	 * @static
+	 * @param {string} $messageId
+	 * @param {string} $url
+	 * @return {string}
+	 */
+	static function signLink($messageId, $url)
+	{
+		return substr(hash_hmac('sha256', $messageId . ' ' . $url,
+			Q_Config::get('Q', 'internal', 'secret', '')), 0, 16);
+	}
+
+	/**
+	 * Send one rendered message on the channel it was written for.
+	 *
+	 * @method dispatch
+	 * @static
+	 * @param {string} $userId
+	 * @param {string} $channel 'email', or 'sms' / 'mobile'
+	 * @param {array} $rendered What Communications_Template::render() returned
+	 * @param {array} [$options]
+	 *   @param {bool} [$options.usePending=false] Fall back to the unverified address
+	 * @return {bool} False if the user has no address on this channel
+	 */
+	static function dispatch($userId, $channel, $rendered, $options = array())
+	{
+		$user = Users_User::fetch($userId, true);
+		$usePending = Q::ifset($options, 'usePending', false);
+		$fields = array('body' => $rendered['body']);
+		if ($channel === 'email') {
+			$address = $user->emailAddress
+				?: ($usePending ? $user->emailAddressPending : null);
+			if (!$address) {
+				return false;
+			}
+			$email = new Users_Email(array('address' => $address));
+			$email->sendMessage($rendered['subject'], 'Communications/email/broadcast.php', $fields, array('html' => true));
+			return true;
+		}
+		$number = $user->mobileNumber
+			?: ($usePending ? $user->mobileNumberPending : null);
+		if (!$number) {
+			return false;
+		}
+		$mobile = new Users_Mobile(array('number' => $number));
+		$mobile->sendMessage('Communications/mobile/broadcast.php', $fields);
+		return true;
 	}
 
 	/**
@@ -334,7 +433,7 @@ class Communications
 		$label = 'Communications/unsubscribed/' . $channel;
 		$contact = new Users_Contact();
 		$contact->userId  = 'Communications';
-		$contact->forUserId = $userId;
+		$contact->contactUserId = $userId;
 		$contact->label   = $label;
 		return (bool) $contact->retrieve();
 	}
@@ -353,7 +452,7 @@ class Communications
 		$label = 'Communications/unsubscribed/' . $channel;
 		$contact = new Users_Contact();
 		$contact->userId    = 'Communications';
-		$contact->forUserId = $userId;
+		$contact->contactUserId = $userId;
 		$contact->label     = $label;
 		$contact->nickname  = $reason;
 		$contact->save(true);
@@ -376,7 +475,7 @@ class Communications
 		$label = 'Communications/unsubscribed/' . $channel;
 		$contact = new Users_Contact();
 		$contact->userId    = 'Communications';
-		$contact->forUserId = $userId;
+		$contact->contactUserId = $userId;
 		$contact->label     = $label;
 		$contact->remove();
 	}
@@ -443,7 +542,7 @@ class Communications
 		)));
 		$sig   = substr(hash_hmac('sha256', $payload, Q_Config::get('Q', 'internal', 'secret', '')), 0, 16);
 		$token = $payload . '.' . $sig;
-		return Q_Uri::url('Communications/unsubscribe/' . urlencode($token));
+		return self::url('unsubscribe', array('token' => $token));
 	}
 
 	/**
@@ -535,11 +634,7 @@ class Communications
 		// Identify sender
 		$senderUser = null;
 		try {
-			$rows = Users_User::select('*')
-				->where(array('emailAddress' => $from))
-				->limit(1)
-				->fetchDbRows();
-			$senderUser = $rows ? $rows[0] : null;
+			$senderUser = Users::userFromContactInfo('email', $from);
 		} catch (Exception $e) {}
 
 		// Look up original stream via threadId
@@ -566,6 +661,11 @@ class Communications
 			$fallback = Q_Config::get('Q', 'Communications', 'email', 'reply', 'fallbackStream', 'Communications/inbox');
 			$publisherId = $senderUser->id;
 			$streamName  = $fallback . '/' . $senderUser->id;
+			$_unused = null;
+			Streams_Stream::fetchOrCreate($publisherId, $publisherId, $streamName, array(
+				'type'  => 'Streams/chat',
+				'title' => 'Inbox'
+			), $_unused, array('skipAccess' => true));
 		}
 
 		// Post reply message
@@ -588,7 +688,7 @@ class Communications
 						'html'        => $html ?: null,
 						'attachments' => !empty($params['attachments']) ? count($params['attachments']) : 0,
 					)),
-				));
+				), true);
 			} catch (Exception $e) {
 				Q::log('Communications::routeInboundEmail: post failed: ' . $e->getMessage(), 'warning');
 			}
@@ -637,17 +737,41 @@ class Communications
 	}
 
 	/**
+	 * Add the row of the denormalized summary that opens and clicks are counted on.
+	 */
+	private static function _startSendSummary($trackerId, $publisherId, $channel, $sentCount)
+	{
+		try {
+			$db = Db::connect('Communications');
+			$prefix = $db->prefix;
+			$db->rawQuery(
+				"INSERT INTO {$prefix}send
+				 (trackerId, publisherId, channel, sentCount)
+				 VALUES (
+				   " . $db->quote($trackerId) . ",
+				   " . $db->quote($publisherId) . ",
+				   " . $db->quote($channel === 'email' ? 'email' : 'sms') . ",
+				   " . intval($sentCount) . "
+				 )"
+			)->execute();
+		} catch (Exception $e) {
+			// Summary table is best-effort
+			Q::log($e, 'Communications');
+		}
+	}
+
+	/**
 	 * Increment a counter on the denormalized communications_send summary.
 	 */
 	private static function _updateSendSummary($trackerId, $column)
 	{
 		try {
 			$db = Db::connect('Communications');
-			$prefix = $db->prefix();
+			$prefix = $db->prefix;
 			$db->rawQuery(
-				"UPDATE {$prefix}communications_send
+				"UPDATE {$prefix}send
 				 SET {$column} = {$column} + 1,
-				     updatedTime = NOW()
+				     updatedTime = CURRENT_TIMESTAMP
 				 WHERE trackerId = " . $db->quote($trackerId)
 			)->execute();
 		} catch (Exception $e) {
@@ -662,18 +786,16 @@ class Communications
 	{
 		try {
 			$db = Db::connect('Communications');
-			$prefix = $db->prefix();
+			$prefix = $db->prefix;
 			$db->rawQuery(
-				"INSERT INTO {$prefix}communications_unsubscribe
+				"REPLACE INTO {$prefix}unsubscribe
 				 (userId, channel, reason, insertedTime)
 				 VALUES (
 				   " . $db->quote($userId) . ",
 				   " . $db->quote($channel) . ",
 				   " . $db->quote($reason) . ",
-				   NOW()
-				 ) ON DUPLICATE KEY UPDATE
-				   reason = VALUES(reason),
-				   insertedTime = NOW()"
+				   CURRENT_TIMESTAMP
+				 )"
 			)->execute();
 		} catch (Exception $e) {
 			// Audit log is best-effort

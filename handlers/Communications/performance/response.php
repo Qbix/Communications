@@ -12,7 +12,7 @@
  *   minSends    (optional, default 5)
  *   limit       (optional, default 20)
  */
-function Communications_performance_get($params = array())
+function Communications_performance_response($params = array())
 {
 	$loggedInUser = Users::loggedInUser(true);
 	$publisherId = Q_Request::get('publisherId', $loggedInUser->id);

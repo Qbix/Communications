@@ -6,6 +6,6 @@
 <body>
 <h1>Unsubscribe link problem</h1>
 <p><?php echo htmlspecialchars($error) ?></p>
-<p>Please <a href="<?php echo Q_Uri::url('/') ?>">visit our site</a> to manage your preferences.</p>
+<p>Please <a href="<?php echo Q_Request::baseUrl() ?>">visit our site</a> to manage your preferences.</p>
 </body>
 </html>

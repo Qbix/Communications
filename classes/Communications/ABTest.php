@@ -62,12 +62,12 @@ class Communications_ABTest
 		$maxHours = (int) Q::ifset($options, 'maxDurationHours', 168);
 
 		$db = Db::connect('Communications');
-		$prefix = $db->prefix();
+		$prefix = $db->prefix;
 
-		$testId = Q_Utils::unique();
+		$testId = uniqid('ab-', true);
 
 		$db->rawQuery(
-			"INSERT INTO {$prefix}communications_ab_test
+			"INSERT INTO {$prefix}ab_test
 			 (testId, publisherId, name, metric, confidence,
 			  minSendsPerVariant, variantCount, status, insertedTime, expiresTime)
 			 VALUES (
@@ -79,8 +79,8 @@ class Communications_ABTest
 			   {$minSends},
 			   " . count($variants) . ",
 			   'running',
-			   NOW(),
-			   DATE_ADD(NOW(), INTERVAL {$maxHours} HOUR)
+			   CURRENT_TIMESTAMP,
+			   " . $db->quote($db->toDateTime(time() + $maxHours * 3600)) . "
 			 )"
 		)->execute();
 
@@ -90,7 +90,7 @@ class Communications_ABTest
 			$label = Q::ifset($v, 'label', 'Variant ' . chr(65 + $i));
 
 			$db->rawQuery(
-				"INSERT INTO {$prefix}communications_ab_variant
+				"INSERT INTO {$prefix}ab_variant
 				 (testId, variantIndex, templateId, label)
 				 VALUES (
 				   " . $db->quote($testId) . ",
@@ -128,11 +128,11 @@ class Communications_ABTest
 	static function assign($testId, $userId)
 	{
 		$db = Db::connect('Communications');
-		$prefix = $db->prefix();
+		$prefix = $db->prefix;
 
 		// Load test
 		$test = $db->rawQuery(
-			"SELECT * FROM {$prefix}communications_ab_test
+			"SELECT * FROM {$prefix}ab_test
 			 WHERE testId = " . $db->quote($testId)
 		)->fetch(PDO::FETCH_ASSOC);
 
@@ -143,7 +143,7 @@ class Communications_ABTest
 		// If test has a winner, always return the winner
 		if ($test['status'] === 'concluded' && $test['winnerIndex'] !== null) {
 			$winner = $db->rawQuery(
-				"SELECT * FROM {$prefix}communications_ab_variant
+				"SELECT * FROM {$prefix}ab_variant
 				 WHERE testId = " . $db->quote($testId) . "
 				 AND variantIndex = " . (int) $test['winnerIndex']
 			)->fetch(PDO::FETCH_ASSOC);
@@ -181,7 +181,7 @@ class Communications_ABTest
 
 		// Load the variant
 		$variant = $db->rawQuery(
-			"SELECT * FROM {$prefix}communications_ab_variant
+			"SELECT * FROM {$prefix}ab_variant
 			 WHERE testId = " . $db->quote($testId) . "
 			 AND variantIndex = " . $variantIndex
 		)->fetch(PDO::FETCH_ASSOC);
@@ -192,7 +192,7 @@ class Communications_ABTest
 
 		// Record the assignment (increment sentCount)
 		$db->rawQuery(
-			"UPDATE {$prefix}communications_ab_variant
+			"UPDATE {$prefix}ab_variant
 			 SET sentCount = sentCount + 1
 			 WHERE testId = " . $db->quote($testId) . "
 			 AND variantIndex = " . $variantIndex
@@ -218,12 +218,12 @@ class Communications_ABTest
 	static function recordEvent($testId, $variantIndex, $event)
 	{
 		$db = Db::connect('Communications');
-		$prefix = $db->prefix();
+		$prefix = $db->prefix;
 
 		$col = ($event === 'click') ? 'clickCount' : 'openCount';
 
 		$db->rawQuery(
-			"UPDATE {$prefix}communications_ab_variant
+			"UPDATE {$prefix}ab_variant
 			 SET {$col} = {$col} + 1
 			 WHERE testId = " . $db->quote($testId) . "
 			 AND variantIndex = " . (int) $variantIndex
@@ -245,10 +245,10 @@ class Communications_ABTest
 	static function evaluate($testId)
 	{
 		$db = Db::connect('Communications');
-		$prefix = $db->prefix();
+		$prefix = $db->prefix;
 
 		$test = $db->rawQuery(
-			"SELECT * FROM {$prefix}communications_ab_test
+			"SELECT * FROM {$prefix}ab_test
 			 WHERE testId = " . $db->quote($testId)
 		)->fetch(PDO::FETCH_ASSOC);
 
@@ -257,7 +257,7 @@ class Communications_ABTest
 		}
 
 		$variants = $db->rawQuery(
-			"SELECT * FROM {$prefix}communications_ab_variant
+			"SELECT * FROM {$prefix}ab_variant
 			 WHERE testId = " . $db->quote($testId) . "
 			 ORDER BY variantIndex"
 		)->fetchAll(PDO::FETCH_ASSOC);
@@ -363,10 +363,10 @@ class Communications_ABTest
 	static function evaluateAll()
 	{
 		$db = Db::connect('Communications');
-		$prefix = $db->prefix();
+		$prefix = $db->prefix;
 
 		$tests = $db->rawQuery(
-			"SELECT testId FROM {$prefix}communications_ab_test
+			"SELECT testId FROM {$prefix}ab_test
 			 WHERE status = 'running'"
 		)->fetchAll(PDO::FETCH_COLUMN);
 
@@ -394,10 +394,10 @@ class Communications_ABTest
 	static function status($testId)
 	{
 		$db = Db::connect('Communications');
-		$prefix = $db->prefix();
+		$prefix = $db->prefix;
 
 		$test = $db->rawQuery(
-			"SELECT * FROM {$prefix}communications_ab_test
+			"SELECT * FROM {$prefix}ab_test
 			 WHERE testId = " . $db->quote($testId)
 		)->fetch(PDO::FETCH_ASSOC);
 
@@ -406,7 +406,7 @@ class Communications_ABTest
 		}
 
 		$variants = $db->rawQuery(
-			"SELECT * FROM {$prefix}communications_ab_variant
+			"SELECT * FROM {$prefix}ab_variant
 			 WHERE testId = " . $db->quote($testId) . "
 			 ORDER BY variantIndex"
 		)->fetchAll(PDO::FETCH_ASSOC);
@@ -445,7 +445,7 @@ class Communications_ABTest
 	private static function _conclude($testId, $variants, $metric, $reason, $winnerIdx = null, $confidence = null)
 	{
 		$db = Db::connect('Communications');
-		$prefix = $db->prefix();
+		$prefix = $db->prefix;
 
 		// If expired without significance, pick the best-performing anyway
 		if ($reason === 'expired' && $winnerIdx === null) {
@@ -462,11 +462,11 @@ class Communications_ABTest
 		}
 
 		$db->rawQuery(
-			"UPDATE {$prefix}communications_ab_test
+			"UPDATE {$prefix}ab_test
 			 SET status = 'concluded',
 			     winnerIndex = " . ($winnerIdx !== null ? (int) $winnerIdx : 'NULL') . ",
 			     concludedReason = " . $db->quote($reason) . ",
-			     concludedTime = NOW()
+			     concludedTime = CURRENT_TIMESTAMP
 			 WHERE testId = " . $db->quote($testId)
 		)->execute();
 
